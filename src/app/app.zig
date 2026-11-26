@@ -254,7 +254,6 @@ const css =
     \\.overview-dot.done { background-color: #4cc76a; }
     \\.overview-host { background-color: alpha(black, 0.38); border-radius: 99px; padding: 1px 9px; font-size: 0.75em; font-weight: 600; color: alpha(white, 0.82); }
     \\.overview-group { background-color: alpha(@window_fg_color, 0.05); border-radius: 14px; box-shadow: inset 0 0 0 1px alpha(@window_fg_color, 0.07); }
-    \\.overview-hint { font-size: 0.8em; color: alpha(@window_fg_color, 0.5); text-shadow: 0 1px 3px alpha(@renux_shell, 0.6); }
     \\.overview-blank { background-color: alpha(@view_bg_color, 0.7); border-radius: 6px; box-shadow: inset 0 0 0 1px @renux_stroke_subtle; }
     \\.overview-ring { border: 2px solid @accent_bg_color; border-radius: 8px; }
     \\.overview-button { padding: 4px 16px; font-size: 0.9em; }
@@ -263,8 +262,7 @@ const css =
     \\window.renux.bare.sidebar-end .renux-sidebar { margin-right: 0; margin-left: 8px; }
     \\window.renux.bare.tight .renux-sidebar { border-radius: 0; border: none; margin-right: 1px; }
     \\window.renux.bare.tight.sidebar-end .renux-sidebar { margin-right: 0; margin-left: 1px; }
-    \\window.renux.bare .overview-name, window.renux.bare .overview-hint { background-color: @popover_bg_color; border-radius: 99px; padding: 2px 10px; text-shadow: none; box-shadow: 0 1px 6px alpha(black, 0.25); }
-    \\window.renux.bare .overview-hint { color: alpha(@window_fg_color, 0.7); }
+    \\window.renux.bare .overview-name { background-color: @popover_bg_color; border-radius: 99px; padding: 2px 10px; text-shadow: none; box-shadow: 0 1px 6px alpha(black, 0.25); }
     \\window.renux.bare .overview-session { background-color: @window_fg_color; color: @popover_bg_color; }
     \\window.renux.bare .overview-group { background: none; box-shadow: none; }
     \\window.renux.bare .overview-button { background-color: @popover_bg_color; box-shadow: 0 1px 6px alpha(black, 0.25); }
@@ -457,6 +455,7 @@ pub const App = struct {
     was_online: bool = false,
     /// The shown session was chosen by the app, not the person.
     auto_picked: bool = false,
+    base_css: ?*gtk.CssProvider = null,
     theme_css: ?*gtk.CssProvider = null,
     look_css: ?*gtk.CssProvider = null,
     last_dark: bool = true,
@@ -518,7 +517,8 @@ pub const App = struct {
         }
         const provider = gtk.CssProvider.new();
         provider.loadFromString(css);
-        gtk.StyleContext.addProviderForDisplay(gdk.Display.getDefault().?, provider.as(gtk.StyleProvider), gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+        gtk.StyleContext.addProviderForDisplay(gdk.Display.getDefault().?, provider.as(gtk.StyleProvider), colorPriority());
+        a.base_css = provider;
 
         a.applyTheme();
         useAppIcon();
@@ -1622,12 +1622,26 @@ pub const App = struct {
         out.writer.writeByte(0) catch return;
         const provider = a.theme_css orelse blk: {
             const p = gtk.CssProvider.new();
-            gtk.StyleContext.addProviderForDisplay(gdk.Display.getDefault().?, p.as(gtk.StyleProvider), gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+            gtk.StyleContext.addProviderForDisplay(gdk.Display.getDefault().?, p.as(gtk.StyleProvider), colorPriority());
             a.theme_css = p;
             break :blk p;
         };
         provider.loadFromString(@ptrCast(out.written().ptr));
         adw.StyleManager.getDefault().setColorScheme(if (palette.dark) .force_dark else .force_light);
+    }
+
+    /// The user's gtk.css, often a desktop shell's colors, sits at USER priority: above it the
+    /// theme wins, below it the desktop's colors do.
+    fn colorPriority() u32 {
+        return if (settings.current.desktop_colors) gtk.STYLE_PROVIDER_PRIORITY_APPLICATION else gtk.STYLE_PROVIDER_PRIORITY_USER;
+    }
+
+    pub fn desktopColorsChanged(a: *App) void {
+        const d = gdk.Display.getDefault() orelse return;
+        for ([_]?*gtk.CssProvider{ a.base_css, a.theme_css }) |p| if (p) |pr| {
+            gtk.StyleContext.removeProviderForDisplay(d, pr.as(gtk.StyleProvider));
+            gtk.StyleContext.addProviderForDisplay(d, pr.as(gtk.StyleProvider), colorPriority());
+        };
     }
 
     fn showState(a: *App) void {
@@ -4276,7 +4290,7 @@ pub const App = struct {
         termview.term_opacity = prefs.terminal_opacity;
         const provider = a.look_css orelse blk: {
             const p = gtk.CssProvider.new();
-            gtk.StyleContext.addProviderForDisplay(gdk.Display.getDefault().?, p.as(gtk.StyleProvider), gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+            gtk.StyleContext.addProviderForDisplay(gdk.Display.getDefault().?, p.as(gtk.StyleProvider), gtk.STYLE_PROVIDER_PRIORITY_USER + 1);
             a.look_css = p;
             break :blk p;
         };
